@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LLM Guardrail Harness</title>
+    <style>
+      body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+      form { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+      input { flex: 1; padding: 0.6rem; }
+      button { padding: 0.6rem 1rem; cursor: pointer; }
+      [role="alert"] { padding: 0.75rem; background: #fee2e2; border: 1px solid #ef4444; margin-bottom: 1rem; }
+      .citation { border-left: 3px solid #4a7c59; padding-left: 0.75rem; margin: 0.5rem 0; }
+      .hidden { display: none; }
+    </style>
+  </head>
+  <body>
+    <h1>Guardrail QA Console</h1>
+
+    <form id="qa-form">
+      <label for="question-input">Question</label>
+      <input id="question-input" name="question" type="text" required />
+      <button id="submit-btn" type="submit">Ask</button>
+      <button id="retry-btn" type="button" class="hidden">Retry</button>
+    </form>
+
+    <div id="error-alert" role="alert" class="hidden"></div>
+    <section id="result" aria-live="polite" class="hidden">
+      <p id="answer-text"></p>
+      <div id="citations-list"></div>
+    </section>
+
+    <script>
+      const form = document.getElementById("qa-form");
+      const input = document.getElementById("question-input");
+      const retryBtn = document.getElementById("retry-btn");
+      const alertBox = document.getElementById("error-alert");
+      const resultBox = document.getElementById("result");
+      const answerEl = document.getElementById("answer-text");
+      const citationsEl = document.getElementById("citations-list");
+
+      let lastQuestion = "";
+
+      function showError(message) {
+        alertBox.textContent = message;
+        alertBox.classList.remove("hidden");
+        retryBtn.classList.remove("hidden");
+      }
+
+      function clearError() {
+        alertBox.textContent = "";
+        alertBox.classList.add("hidden");
+        retryBtn.classList.add("hidden");
+      }
+
+      async function submitQuestion(question) {
+        clearError();
+        lastQuestion = question;
+
+        const res = await fetch("/v1/qa", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question, prompt_version: "qa_v1" }),
+        });
+
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const detail = data.detail || `Request failed (${res.status})`;
+          showError(typeof detail === "string" ? detail : JSON.stringify(detail));
+          return;
+        }
+
+        resultBox.classList.remove("hidden");
+        answerEl.textContent = data.answer ?? "";
+        citationsEl.innerHTML = "";
+
+        for (const cite of data.citations ?? []) {
+          const item = document.createElement("div");
+          item.className = "citation";
+          item.setAttribute("data-testid", "citation-item");
+          item.innerHTML = `<strong>${cite.title}</strong>: ${cite.snippet}`;
+          citationsEl.appendChild(item);
+        }
+      }
+
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const question = input.value.trim();
+        if (question) submitQuestion(question);
+      });
+
+      retryBtn.addEventListener("click", () => {
+        if (lastQuestion) submitQuestion(lastQuestion);
+      });
+    </script>
+  </body>
+</html>
