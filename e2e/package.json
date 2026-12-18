@@ -1,0 +1,20 @@
+{
+  "name": "llm-guardrail-harness-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Playwright + TypeScript + Zod E2E contract tests for llm-guardrail-harness",
+  "scripts": {
+    "test": "playwright test",
+    "test:headed": "playwright test --headed",
+    "test:ui": "playwright test --ui",
+    "test:debug": "playwright test --debug",
+    "typecheck": "tsc --noEmit",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.0",
+    "@types/node": "^20.19.43",
+    "typescript": "^5.7.0",
+    "zod": "^3.23.8"
+  }
+}

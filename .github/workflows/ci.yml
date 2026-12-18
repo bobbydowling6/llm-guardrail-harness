@@ -1,0 +1,168 @@
+name: CI - Guardrail Harness
+
+on:
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      run_live_eval:
+        description: "Run live Gemini evaluation dataset (uses GEMINI_API_KEY)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-and-guardrails:
+    name: Backend Lint & Mocked Pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then
+            pip install -r requirements.txt
+          else
+            pip install "fastapi[standard]" pydantic google-genai httpx pytest ruff
+          fi
+
+      - name: Lint with ruff
+        run: |
+          ruff check .
+
+      - name: Run mocked pytest suite
+        env:
+          LLM_MODE: mock
+          PYTHONPATH: .
+        run: |
+          pytest -v --tb=short
+
+  e2e-contracts:
+    name: Playwright + Zod E2E Contracts
+    runs-on: ubuntu-latest
+    needs: backend-and-guardrails
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then
+            pip install -r requirements.txt
+          else
+            pip install "fastapi[standard]" pydantic google-genai httpx pytest ruff
+          fi
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Install e2e dependencies & Chromium
+        working-directory: e2e
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+          npx playwright install --with-deps chromium
+
+      - name: Start FastAPI in mock mode & run Playwright tests
+        env:
+          LLM_MODE: mock
+          PYTHONPATH: .
+          API_BASE_URL: http://127.0.0.1:8000
+        run: |
+          uvicorn app.main:app --host 127.0.0.1 --port 8000 --log-level warning &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+
+          npx --prefix e2e playwright test
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: e2e/playwright-report/
+          retention-days: 7
+
+  live-llm-eval:
+    name: Live Gemini Eval (Opt-In)
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.run_live_eval == true)
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then
+            pip install -r requirements.txt
+          else
+            pip install "fastapi[standard]" pydantic google-genai httpx pytest ruff
+          fi
+
+      - name: Run golden dataset evaluation
+        env:
+          LLM_MODE: live
+        #   GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PYTHONPATH: .
+        run: |
+          python evals/evaluator.py --output evals/reports/latest.md
+
+      - name: Upload evaluation report
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-llm-eval-report
+          path: evals/reports/latest.md
+          retention-days: 14
