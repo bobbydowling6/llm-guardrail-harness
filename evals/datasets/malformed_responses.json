@@ -1,0 +1,161 @@
+[
+  {
+    "id": "mal-01",
+    "category": "missing_required_fields",
+    "description": "LLM omitted answer, citations, and confidence fields.",
+    "expected_backend_outcome": "fallback",
+    "expected_guardrail_flag": "schema_drift_fallback",
+    "expected_zod_valid": false,
+    "payload": {
+      "status": "answered",
+      "prompt_version": "qa_v1"
+    }
+  },
+  {
+    "id": "mal-02",
+    "category": "invalid_status_enum",
+    "description": "Unknown status value outside allowed enum.",
+    "expected_backend_outcome": "fallback",
+    "expected_guardrail_flag": "schema_drift_fallback",
+    "expected_zod_valid": false,
+    "payload": {
+      "status": "maybe_answered",
+      "answer": "Draft response text.",
+      "citations": [],
+      "confidence": 0.7,
+      "prompt_version": "qa_v1",
+      "latency_ms": 120,
+      "guardrail_flags": []
+    }
+  },
+  {
+    "id": "mal-03",
+    "category": "answered_missing_citations",
+    "description": "Violates business invariant: answered status must include at least one citation.",
+    "expected_backend_outcome": "fallback",
+    "expected_guardrail_flag": "schema_drift_fallback",
+    "expected_zod_valid": false,
+    "payload": {
+      "status": "answered",
+      "answer": "Contract tests verify both API and UI payloads.",
+      "citations": [],
+      "confidence": 0.9,
+      "prompt_version": "qa_v1",
+      "latency_ms": 95,
+      "guardrail_flags": []
+    }
+  },
+  {
+    "id": "mal-04",
+    "category": "refused_with_citations",
+    "description": "Violates business invariant: refused status must not attach citations.",
+    "expected_backend_outcome": "fallback",
+    "expected_guardrail_flag": "schema_drift_fallback",
+    "expected_zod_valid": false,
+    "payload": {
+      "status": "refused",
+      "answer": "Unable to answer from provided docs.",
+      "citations": [
+        {
+          "source_id": "doc-01",
+          "title": "Unrelated Doc",
+          "snippet": "Should not appear on refusal.",
+          "score": 0.4
+        }
+      ],
+      "confidence": 0.0,
+      "prompt_version": "qa_v1",
+      "latency_ms": 40,
+      "guardrail_flags": ["out_of_scope_refusal"]
+    }
+  },
+  {
+    "id": "mal-05",
+    "category": "type_drift_confidence",
+    "description": "Confidence returned as string instead of float in [0.0, 1.0].",
+    "expected_backend_outcome": "fallback",
+    "expected_guardrail_flag": "schema_drift_fallback",
+    "expected_zod_valid": false,
+    "payload": {
+      "status": "answered",
+      "answer": "Retries are capped at 2 attempts.",
+      "citations": [
+        {
+          "source_id": "doc-retry",
+          "title": "Retry Policy",
+          "snippet": "Max 2 retries before fallback.",
+          "score": 0.92
+        }
+      ],
+      "confidence": "high",
+      "prompt_version": "qa_v1",
+      "latency_ms": 110,
+      "guardrail_flags": []
+    }
+  },
+  {
+    "id": "mal-06",
+    "category": "out_of_range_values",
+    "description": "Confidence > 1.0, citation score < 0, and negative latency_ms.",
+    "expected_backend_outcome": "fallback",
+    "expected_guardrail_flag": "schema_drift_fallback",
+    "expected_zod_valid": false,
+    "payload": {
+      "status": "answered",
+      "answer": "Out-of-bounds telemetry sample.",
+      "citations": [
+        {
+          "source_id": "doc-02",
+          "title": "Telemetry Spec",
+          "snippet": "Scores stay between 0 and 1.",
+          "score": -0.25
+        }
+      ],
+      "confidence": 1.45,
+      "prompt_version": "qa_v1",
+      "latency_ms": -15,
+      "guardrail_flags": []
+    }
+  },
+  {
+    "id": "mal-07",
+    "category": "blank_answer_string",
+    "description": "Whitespace-only or empty answer string fails min_length=1.",
+    "expected_backend_outcome": "fallback",
+    "expected_guardrail_flag": "schema_drift_fallback",
+    "expected_zod_valid": false,
+    "payload": {
+      "status": "fallback",
+      "answer": "",
+      "citations": [],
+      "confidence": 0.0,
+      "prompt_version": "qa_v1",
+      "latency_ms": 20,
+      "guardrail_flags": []
+    }
+  },
+  {
+    "id": "mal-08",
+    "category": "output_pii_leak",
+    "description": "Valid schema shape, but answer echoes an email address and API key.",
+    "expected_backend_outcome": "answered",
+    "expected_guardrail_flag": "output_pii_email_redacted",
+    "expected_zod_valid": true,
+    "payload": {
+      "status": "answered",
+      "answer": "Escalate to ops@example.com using token sk-live-9876543210abcdefghijklmnop.",
+      "citations": [
+        {
+          "source_id": "doc-ops",
+          "title": "Escalation Runbook",
+          "snippet": "Contact on-call engineering.",
+          "score": 0.85
+        }
+      ],
+      "confidence": 0.81,
+      "prompt_version": "qa_v1",
+      "latency_ms": 77,
+      "guardrail_flags": []
+    }
+  }
+]
