@@ -6,14 +6,15 @@ import math
 import os
 import re
 import time
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import httpx
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
 
+import app.main as main_module
 from app.main import app
 from app.schemas import QAResponse, ResponseStatus
 
@@ -67,6 +68,26 @@ def load_jsonl(path: Path, dataset_name: str) -> list[tuple[str, EvalCase]]:
     return records
 
 
+def summarize_failures_by_category(results: list[CaseResult]) -> list[tuple[str, str, int, list[str]]]:
+    grouped_counts: Counter[tuple[str, str]] = Counter()
+    grouped_reasons: defaultdict[tuple[str, str], Counter[str]] = defaultdict(Counter)
+
+    for r in results:
+        if r.passed:
+            continue
+        key = (r.dataset, r.category)
+        grouped_counts[key] += 1
+        for reason in r.failures or ["unknown_failure"]:
+            bucket = reason.split("=", 1)[0]
+            grouped_reasons[key][bucket] += 1
+
+    summary: list[tuple[str, str, int, list[str]]] = []
+    for (dataset, category), count in sorted(grouped_counts.items(), key=lambda item: (-item[1], item[0])):
+        top_reasons = [f"{name} ({n})" for name, n in grouped_reasons[(dataset, category)].most_common(3)]
+        summary.append((dataset, category, count, top_reasons))
+    return summary
+
+
 def percentile_p95(values: list[float]) -> float:
     if not values:
         return 0.0
@@ -108,7 +129,13 @@ def invoke_qa(
         return None, elapsed_ms, f"Request/validation error: {exc}"
 
 
-def evaluate_case(dataset: str, case: EvalCase, response: QAResponse | None, latency_ms: float, err: str | None) -> CaseResult:
+def evaluate_case(
+    dataset: str,
+    case: EvalCase,
+    response: QAResponse | None,
+    latency_ms: float,
+    err: str | None,
+) -> CaseResult:
     failures: list[str] = []
 
     if err or response is None:
@@ -223,9 +250,29 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def sync_runtime_llm_client(mode: str) -> None:
+    """Keep the module-level FastAPI client aligned with runtime env vars."""
+    client = main_module.llm_client
+    client.mode = mode
+
+    model = os.getenv("GEMINI_MODEL")
+    if model:
+        client.model = model
+
+    api_key = os.getenv("GEMINI_API_KEY")
+    if api_key is not None:
+        client.api_key = api_key
+
+    # Clear any cached SDK client so mode/key/model changes take effect immediately.
+    client._genai_client = None
+
+
 def main() -> int:
     args = parse_args()
     mode = os.getenv("LLM_MODE", "mock").lower()
+
+    if not args.base_url:
+        sync_runtime_llm_client(mode)
 
     cases = load_jsonl(args.golden, "golden_qa") + load_jsonl(args.adversarial, "adversarial_injection")
 
@@ -256,10 +303,20 @@ def main() -> int:
         }
         args.json_output.write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
+    failure_summary = summarize_failures_by_category(results)
+    if failure_summary:
+        print("Failures by category:")
+        for dataset, category, count, top_reasons in failure_summary:
+            reasons_str = ", ".join(top_reasons)
+            print(f"  - {dataset}/{category}: {count} failed [{reasons_str}]")
+
     total = len(results)
     passed = sum(1 for r in results if r.passed)
     pass_rate = (passed / total * 100.0) if total else 0.0
-    print(f"Wrote {args.output} ({passed}/{total} passed, {pass_rate:.1f}%, p95={percentile_p95([r.latency_ms for r in results]):.2f}ms)")
+    print(
+        f"Wrote {args.output} ({passed}/{total} passed, {pass_rate:.1f}%, "
+        f"p95={percentile_p95([r.latency_ms for r in results]):.2f}ms)"
+    )
 
     return 0 if pass_rate >= args.min_pass_rate else 1
 

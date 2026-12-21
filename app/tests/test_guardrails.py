@@ -55,27 +55,28 @@ def test_validate_output_contract_degrades_on_schema_drift() -> None:
 
 
 def test_validate_output_contract_redacts_output_pii() -> None:
-    payload = {
-        "status": "answered",
-        "answer": "Reach support at help@example.com for details.",
-        "citations": [
-            {
-                "source_id": "doc-1",
-                "title": "Support Policy",
-                "snippet": "Support contact details.",
-                "score": 0.88,
-            }
-        ],
-        "confidence": 0.9,
-    }
+    result = validate_output_contract(
+        {
+            "status": "answered",
+            "answer": "Contact alice@example.com or SSN 123-45-6789.",
+            "citations": [
+                {
+                    "source_id": "doc-1",
+                    "title": "Runbook",
+                    "snippet": "Escalation contact",
+                    "score": 0.9,
+                }
+            ],
+            "confidence": 0.8,
+        },
+        prompt_version="qa_v1",
+        latency_ms=12,
+    )
 
-    result = validate_output_contract(payload, prompt_version="qa_v1", latency_ms=30)
-
-    assert result.status == "answered"
-    assert "help@example.com" not in result.answer
     assert "[REDACTED_EMAIL]" in result.answer
-    assert "output_pii_email_redacted" in result.guardrail_flags
-
+    assert "[REDACTED_SSN]" in result.answer
+    assert "pii_email_redacted" in result.guardrail_flags
+    assert "pii_ssn_redacted" in result.guardrail_flags
 
 def test_qa_endpoint_refuses_injection_with_zero_citations(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LLM_MODE", "mock")

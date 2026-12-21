@@ -1,2 +1,3 @@
 /venv/
 e2e/node_modules/
+.env
